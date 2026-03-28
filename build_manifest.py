@@ -112,12 +112,17 @@ def slugify(text: str) -> str:
 
 
 def find_episode_file(ep_num: int, media_dir: str) -> str | None:
-    """Find the video file for a given episode number."""
+    """Find the video file for a given episode number.
+
+    Matches patterns like S01E02, E02, Ep02, Episode 2 in filenames.
+    Requires an E/Ep/Episode prefix to avoid matching season numbers.
+    """
+    pattern = re.compile(
+        rf"(?:E|Ep|Episode\s*)0*{ep_num}\b", re.IGNORECASE
+    )
     for root, _, files in os.walk(media_dir):
         for f in sorted(files):
-            if re.search(rf"[ES]\d*0?{ep_num}\b", f, re.IGNORECASE) and f.endswith(
-                (".mkv", ".mp4", ".avi")
-            ):
+            if pattern.search(f) and f.endswith((".mkv", ".mp4", ".avi")):
                 return os.path.join(root, f)
     return None
 
@@ -151,7 +156,7 @@ def find_all_episodes(media_dir: str, show_hint: str = None) -> dict[int, str]:
                 full_path_lower = os.path.join(root, f).lower()
                 if not any(w in full_path_lower for w in hint_words):
                     continue
-            match = re.search(r"E(\d+)", f, re.IGNORECASE)
+            match = re.search(r"(?:E|Ep|Episode\s*)(\d+)", f, re.IGNORECASE)
             if match:
                 ep = int(match.group(1))
                 if ep not in episodes:
