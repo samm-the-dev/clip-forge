@@ -109,52 +109,33 @@ This handles episode file finding, subtitle extraction/caching, and fuzzy search
 
 ### Movies
 
-Build `cut_manifest.json` directly. Steps:
+`build_manifest.py` auto-detects movie mode when no lines have an `ep` prefix.
 
 1. **Find the movie file.** Search the movies directory:
    ```bash
-   python -c "
-   from media_scanner import find_media
-   from config_loader import load_config
-   config = load_config()
-   results = find_media('<movie name>', config['media_paths'])
-   for r in results[:5]:
-       print(r['path'])
-   "
+   ls "D:/Movies/"*<movie name>*/*.mp4
    ```
-   Or use glob/ls on `D:/Movies/` to find it. Movie files are usually in a subdirectory named like `Movie Name (Year) [quality]/`.
+   Movie files are usually in a subdirectory named like `Movie Name (Year) [quality]/`.
 
 2. **Find subtitles.** Look for:
    - External SRT in a `Subs/` subdirectory (common in YTS downloads): `Subs/English.srt`
    - External SRT next to the movie file: `*.srt`
-   - Embedded subtitles: use `ffprobe` to check, extract with `subtitle_search.py`
+   - Embedded subtitles (omit `--srt` flag and build_manifest extracts automatically)
 
-3. **Search subtitles** for each dialogue clip. Use grep or the subtitle_search module:
+3. **Write `clips.txt`** in movie format (no episode prefix):
+   ```
+   # Movie Name — clip list
+   9:24 "I made him"
+   57:40 "No??" custom_name
+   2:09:00 [action] turning_and_running
+   2:20:56-2:21:37 [action] sunrise
+   ```
+
+4. **Run `build_manifest.py`** with the movie file as the second arg:
    ```bash
-   grep -in "search phrase" "<srt_path>"
+   python c:/Dev/clip-forge/build_manifest.py projects/<name>/clips.txt "<movie_file.mp4>" projects/<name>/ --srt "<path/to/English.srt>"
    ```
-   Then read surrounding lines to get the exact SRT timestamp.
-
-4. **Write `cut_manifest.json`** with this schema:
-   ```json
-   [
-     {
-       "name": "slug_name",
-       "subtitle": "Exact subtitle text from SRT",
-       "start": 1234.567,
-       "end": 1238.901,
-       "padding": 3,
-       "is_action": false,
-       "source": "D:/Movies/Movie Name/file.mp4",
-       "output": "c:/Dev/clip-forge/projects/<name>/clips/slug_name.mkv"
-     }
-   ]
-   ```
-
-   - `start`/`end` are in seconds (from SRT timestamps)
-   - `padding` is added by batch_cut (default 3s each side)
-   - Action clips have `"is_action": true` and empty `"subtitle"`
-   - Slug names from dialogue: lowercase, underscores, max 60 chars
+   Omit `--srt` if subtitles are embedded in the video file.
 
 ### Decision Gate
 
