@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 from config_loader import load_config
 from subtitle_search import (
@@ -276,12 +277,12 @@ def build_manifest(
         # Find the source video path
         video = find_episode_file(ep, media_dir)
         if video:
-            entry["source"] = video
+            entry["source"] = str(Path(video))
         else:
             print(f"  WARNING: No video file for ep{ep:02d}")
 
         # Output path
-        entry["output"] = os.path.join(project_dir, "clips", f"{entry['name']}.mkv")
+        entry["output"] = str(Path(project_dir) / "clips" / f"{entry['name']}.mkv")
 
         manifest.append(entry)
         tag = "ACTION" if entry["is_action"] else "DIALOGUE"

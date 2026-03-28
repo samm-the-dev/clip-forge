@@ -176,6 +176,22 @@ python batch_convert.py projects/<name>/cut_manifest.json --crop auto
 
 Report: number of clips, file sizes, detected crop values. No decision gate needed.
 
+### VLC Preview
+
+Preview clips by playing the full source episode/movie file at the target timestamp. This lets you verify clip boundaries before cutting. Use a PowerShell script — VLC ignores `--start-time`/`--stop-time` when launched from bash with `start` due to path escaping issues.
+
+Write a `.ps1` file in the project directory with one line per clip, pointing at the **full source file**:
+```powershell
+& "C:\Program Files\VideoLAN\VLC\vlc.exe" --start-time=<start - padding> --stop-time=<end + padding> "<full_episode_or_movie_path>"
+```
+
+Then run it:
+```bash
+powershell -ExecutionPolicy Bypass -File "projects/<name>/preview.ps1" &
+```
+
+Use the manifest `start - padding` and `end + padding` values (in seconds) for the time range. Close VLC between previews — subsequent launches into an existing instance may ignore the timestamp args.
+
 ## Phase 4: Import to Resolve
 
 **Requires:** DaVinci Resolve Studio running. Python 3.8 via uv.
