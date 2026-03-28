@@ -24,7 +24,9 @@ def get_subtitle_tracks(video_path: str, ffmpeg_path: str = "ffmpeg") -> list[di
     ]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        result = subprocess.run(
+            cmd, capture_output=True, encoding="utf-8", errors="replace", check=True,
+        )
         import json
         data = json.loads(result.stdout)
         tracks = []
@@ -72,7 +74,9 @@ def extract_subtitles(
     ]
 
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        subprocess.run(
+            cmd, capture_output=True, encoding="utf-8", errors="replace", check=True,
+        )
         return output_path
     except subprocess.CalledProcessError as e:
         print(f"Error extracting subtitles: {e.stderr}")
