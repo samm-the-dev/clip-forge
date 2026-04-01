@@ -161,17 +161,19 @@ Report: number of clips, file sizes, detected crop values. No decision gate need
 
 Preview clips by playing the full source episode/movie file at the target timestamp. This lets you verify clip boundaries before cutting. Use a PowerShell script — VLC ignores `--start-time`/`--stop-time` when launched from bash with `start` due to path escaping issues.
 
-Write a `.ps1` file in the project directory with one line per clip, pointing at the **full source file**:
+Write a `.ps1` file in the project directory with one line per clip, pointing at the **full source file**. **Must use `--no-one-instance --play-and-exit`** — without these, VLC connects to the running instance and queues all clips simultaneously. VLC blocks PowerShell until closed, so clips auto-advance:
 ```powershell
-& "C:\Program Files\VideoLAN\VLC\vlc.exe" --start-time=<start - padding> --stop-time=<end + padding> "<full_episode_or_movie_path>"
+$vlc = "C:\Program Files\VideoLAN\VLC\vlc.exe"
+& $vlc --no-one-instance --start-time=<start - padding> --stop-time=<end + padding> --play-and-exit "<full_episode_or_movie_path>"
+# next clip starts automatically when VLC closes
 ```
 
-Then run it:
+Launch via:
 ```bash
-powershell -ExecutionPolicy Bypass -File "projects/<name>/preview.ps1" &
+start powershell -ExecutionPolicy Bypass -File "projects/<name>/preview.ps1"
 ```
 
-Use the manifest `start - padding` and `end + padding` values (in seconds) for the time range. Close VLC between previews — subsequent launches into an existing instance may ignore the timestamp args.
+Use the manifest `start - padding` and `end + padding` values (in seconds) for the time range.
 
 ## Phase 4: Import to Resolve
 
