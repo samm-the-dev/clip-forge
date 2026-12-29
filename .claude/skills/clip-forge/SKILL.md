@@ -313,6 +313,22 @@ Report file names and sizes. Ask the user to review. Offer to re-export individu
 & $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" --auto-name --output "<dir>" --name "<clip_name>"
 ```
 
+## Phase 5b: AVIF Trial (optional)
+
+WebP stays the published format until AVIF has been checked in Discord and the target browsers.
+
+1. Export masters with the same Deliver settings (subtitles burned into video), to their own directory:
+   ```powershell
+   & $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" "c:\Dev\clip-forge\projects\<name>\cut_manifest.json" --output "c:\Dev\clip-forge\projects\<name>\masters" --format master
+   ```
+   The naming strategy from Phase 5 applies here too. Open one master and confirm the subtitles are there.
+
+2. Encode and compare:
+   ```bash
+   python encode_avif.py projects/<name>/masters -o projects/<name>/avif --crf 28 30 35 --current "<webp_output_dir>"
+   ```
+   Add `--webp` for an `img2webp` q75 encode from the same master. Open `avif/compare.html` to judge quality by eye.
+
 ## Key Files
 
 | File | Purpose |
@@ -321,7 +337,8 @@ Report file names and sizes. Ask the user to review. Offer to re-export individu
 | `batch_cut.py` | FFmpeg stream-copy cuts from manifest |
 | `batch_convert.py` | Re-encode to MP4 with crop/stereo downmix |
 | `resolve_import.py` | Create Resolve project + timeline (Python 3.8) |
-| `resolve_export.py` | Export individual WebPs via Resolve API (Python 3.8) |
+| `resolve_export.py` | Export individual WebPs or DNxHR masters via Resolve API (Python 3.8) |
+| `encode_avif.py` | Encode masters to animated AVIF (and WebP) and compare |
 | `subtitle_search.py` | SRT parsing, fuzzy subtitle search |
 | `detect_crop.py` | Letterbox crop detection |
 | `media_scanner.py` | Media directory scanner, fuzzy file finder |

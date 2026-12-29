@@ -1,7 +1,8 @@
-"""Export individual animated WebP clips from DaVinci Resolve via the scripting API.
+"""Export individual clips from DaVinci Resolve via the scripting API.
 
-Reads the current timeline, sets up per-clip render jobs with WebP format
-and subtitle burn-in, then renders all jobs.
+Reads the current timeline, sets up one render job per clip as animated WebP
+(default) or as a DNxHR master for encode_avif.py, then renders all jobs.
+Subtitle burn-in comes from the Deliver page settings.
 
 Requires:
     - DaVinci Resolve Studio running with a timeline open
@@ -13,6 +14,7 @@ Usage:
     uv run --python 3.8 resolve_export.py <manifest.json> --output <dir> --width 640
     uv run --python 3.8 resolve_export.py --output <dir> --auto-name
     uv run --python 3.8 resolve_export.py --output <dir> --name monsters_together
+    uv run --python 3.8 resolve_export.py <manifest.json> --output <dir> --format master
 """
 
 import argparse
@@ -92,6 +94,19 @@ def get_clip_names_from_subtitles(timeline, clips):
     return names
 
 
+def set_master_format(project):
+    """Select QuickTime DNxHR, using whichever profile this Resolve offers."""
+    codecs = project.GetRenderCodecs("mov") or {}  # {description: codec name}
+    dnxhr = {desc: name for desc, name in codecs.items() if "dnxhr" in desc.lower()}
+    for profile in ("HQ", "HQX", "SQ"):
+        for desc, name in dnxhr.items():
+            if desc.upper().split()[-1] == profile:
+                print("Codec:    %s" % desc)
+                return project.SetCurrentRenderFormatAndCodec("mov", name)
+    print("ERROR: No DNxHR codec found. QuickTime codecs: %s" % ", ".join(sorted(codecs)))
+    return False
+
+
 def resolve_export(
     output_dir,
     manifest_path=None,
@@ -99,16 +114,18 @@ def resolve_export(
     width=640,
     height=None,
     clip_filter=None,
+    output_format="webp",
 ):
-    """Export timeline clips as individual animated WebP files.
+    """Export timeline clips as individual files.
 
     Args:
-        output_dir: Directory for WebP output files
+        output_dir: Directory for output files
         manifest_path: Path to cut_manifest.json (for clip names)
         auto_name: Auto-generate names from subtitle track
         width: Output width (default 640)
         height: Output height (default: auto from timeline aspect ratio)
         clip_filter: Optional set of clip names to export (exports all if None)
+        output_format: "webp" or "master" (DNxHR QuickTime)
     """
     resolve = get_resolve()
     project = resolve.GetProjectManager().GetCurrentProject()
@@ -132,7 +149,8 @@ def resolve_export(
         height = height + (height % 2)
 
     print("Timeline: %s (%dx%d @ %sfps)" % (timeline.GetName(), tl_width, tl_height, fps))
-    print("Export:   %dx%d WebP" % (width, height))
+    extension = "mov" if output_format == "master" else "webp"
+    print("Export:   %dx%d %s" % (width, height, extension))
 
     clips = timeline.GetItemListInTrack("video", 1)
     if not clips:
@@ -153,7 +171,13 @@ def resolve_export(
         names = ["clip_%02d" % (i + 1) for i in range(len(clips))]
 
     # Set format
-    project.SetCurrentRenderFormatAndCodec("webp", "Animated_WEBP")
+    if output_format == "master":
+        selected = set_master_format(project)
+    else:
+        selected = project.SetCurrentRenderFormatAndCodec("webp", "Animated_WEBP")
+    if not selected:
+        print("ERROR: Could not set the render format")
+        sys.exit(1)
 
     # Clear existing render jobs
     for job in project.GetRenderJobList():
@@ -216,15 +240,15 @@ def resolve_export(
     for name, job_id, frame_count in queued:
         status = project.GetRenderJobStatus(job_id)
         job_status = status.get("JobStatus", "Unknown")
-        webp_path = os.path.join(output_dir, "%s.webp" % name)
+        out_path = os.path.join(output_dir, "%s.%s" % (name, extension))
 
-        if os.path.exists(webp_path):
-            size_kb = os.path.getsize(webp_path) / 1024
+        if os.path.exists(out_path):
+            size_kb = os.path.getsize(out_path) / 1024
             print("  %s: %s (%.0fKB)" % (name, job_status, size_kb))
-            results.append({"name": name, "path": webp_path, "size_kb": round(size_kb), "status": job_status})
+            results.append({"name": name, "path": out_path, "size_kb": round(size_kb), "status": job_status})
         else:
             print("  %s: %s (file not found)" % (name, job_status))
-            results.append({"name": name, "path": webp_path, "size_kb": 0, "status": job_status})
+            results.append({"name": name, "path": out_path, "size_kb": 0, "status": job_status})
 
     total_kb = sum(r["size_kb"] for r in results)
     print("\nDone: %d clips, %.1fMB total" % (len(results), total_kb / 1024))
@@ -233,14 +257,18 @@ def resolve_export(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Export individual animated WebP clips from DaVinci Resolve"
+        description="Export individual clips from DaVinci Resolve"
     )
     parser.add_argument("manifest", nargs="?", help="Path to cut_manifest.json (for clip names)")
-    parser.add_argument("--output", "-o", required=True, help="Output directory for WebP files")
+    parser.add_argument("--output", "-o", required=True, help="Output directory")
     parser.add_argument("--width", type=int, default=640, help="Output width (default: 640)")
     parser.add_argument("--height", type=int, default=None, help="Output height (default: auto from aspect ratio)")
     parser.add_argument("--auto-name", action="store_true", help="Auto-name clips from subtitle track")
     parser.add_argument("--name", nargs="*", help="Export only specific clip name(s)")
+    parser.add_argument(
+        "--format", choices=["webp", "master"], default="webp",
+        help="webp (default) or a DNxHR master for encode_avif.py",
+    )
     args = parser.parse_args()
 
     if not args.manifest and not args.auto_name:
@@ -254,6 +282,7 @@ def main():
         width=args.width,
         height=args.height,
         clip_filter=set(args.name) if args.name else None,
+        output_format=args.format,
     )
 
 
