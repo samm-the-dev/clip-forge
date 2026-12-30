@@ -1,8 +1,8 @@
 """Export individual clips from DaVinci Resolve via the scripting API.
 
-Reads the current timeline, sets up one render job per clip as animated WebP
-(default) or as a DNxHR master for encode_avif.py, then renders all jobs.
-Subtitle burn-in comes from the Deliver page settings.
+Reads the current timeline and renders one file per clip. The default is animated
+AVIF (a temporary DNxHR master, encoded by encode_avif.py). --mp4-dir also saves
+an MP4 with audio. Subtitles are burned in when the timeline has a subtitle track.
 
 Requires:
     - DaVinci Resolve Studio running with a timeline open
@@ -11,18 +11,26 @@ Requires:
 
 Usage:
     uv run --python 3.8 resolve_export.py <manifest.json> --output <dir>
-    uv run --python 3.8 resolve_export.py <manifest.json> --output <dir> --width 640
+    uv run --python 3.8 resolve_export.py <manifest.json> --output <dir> --mp4-dir <dir>
+    uv run --python 3.8 resolve_export.py --output <dir> --as "here he comes"
     uv run --python 3.8 resolve_export.py --output <dir> --auto-name
     uv run --python 3.8 resolve_export.py --output <dir> --name monsters_together
-    uv run --python 3.8 resolve_export.py <manifest.json> --output <dir> --format master
+    uv run --python 3.8 resolve_export.py <manifest.json> --output <dir> --format webp
 """
 
 import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
+
+from config_loader import load_config
+from encode_avif import publish
 
 
 def get_resolve():
@@ -100,7 +108,7 @@ def set_master_format(project):
     dnxhr = {desc: name for desc, name in codecs.items() if "dnxhr" in desc.lower()}
     for profile in ("HQ", "HQX", "SQ"):
         for desc, name in dnxhr.items():
-            if desc.upper().split()[-1] == profile:
+            if re.search(r"DNXHR %s\b" % profile, desc.upper()):
                 print("Codec:    %s" % desc)
                 return project.SetCurrentRenderFormatAndCodec("mov", name)
     print("ERROR: No DNxHR codec found. QuickTime codecs: %s" % ", ".join(sorted(codecs)))
@@ -111,10 +119,11 @@ def resolve_export(
     output_dir,
     manifest_path=None,
     auto_name=False,
-    width=640,
+    width=None,
     height=None,
     clip_filter=None,
-    output_format="webp",
+    output_format="master",
+    single_name=None,
 ):
     """Export timeline clips as individual files.
 
@@ -122,10 +131,11 @@ def resolve_export(
         output_dir: Directory for output files
         manifest_path: Path to cut_manifest.json (for clip names)
         auto_name: Auto-generate names from subtitle track
-        width: Output width (default 640)
+        width: Output width (default: 640 webp; 1280 master; timeline width mp4)
         height: Output height (default: auto from timeline aspect ratio)
         clip_filter: Optional set of clip names to export (exports all if None)
-        output_format: "webp" or "master" (DNxHR QuickTime)
+        output_format: "master" (DNxHR QuickTime), "mp4" or "webp"
+        single_name: Export the whole timeline as one file with this name
     """
     resolve = get_resolve()
     project = resolve.GetProjectManager().GetCurrentProject()
@@ -142,6 +152,9 @@ def resolve_export(
     tl_width = int(timeline.GetSetting("timelineResolutionWidth"))
     tl_height = int(timeline.GetSetting("timelineResolutionHeight"))
 
+    if width is None:
+        width = {"master": min(1280, tl_width), "mp4": tl_width}.get(output_format, 640)
+
     # Auto-calculate height from aspect ratio
     if height is None:
         height = round(width * tl_height / tl_width)
@@ -149,7 +162,7 @@ def resolve_export(
         height = height + (height % 2)
 
     print("Timeline: %s (%dx%d @ %sfps)" % (timeline.GetName(), tl_width, tl_height, fps))
-    extension = "mov" if output_format == "master" else "webp"
+    extension = {"master": "mov"}.get(output_format, output_format)
     print("Export:   %dx%d %s" % (width, height, extension))
 
     clips = timeline.GetItemListInTrack("video", 1)
@@ -158,7 +171,9 @@ def resolve_export(
         sys.exit(1)
 
     # Determine clip names
-    if manifest_path:
+    if single_name:
+        names = [single_name] * len(clips)
+    elif manifest_path:
         names = get_clip_names_from_manifest(manifest_path)
         if len(names) != len(clips):
             print("WARNING: manifest has %d names but timeline has %d clips" % (len(names), len(clips)))
@@ -173,6 +188,8 @@ def resolve_export(
     # Set format
     if output_format == "master":
         selected = set_master_format(project)
+    elif output_format == "mp4":
+        selected = project.SetCurrentRenderFormatAndCodec("mp4", "H264")
     else:
         selected = project.SetCurrentRenderFormatAndCodec("webp", "Animated_WEBP")
     if not selected:
@@ -210,12 +227,20 @@ def resolve_export(
             "MarkOut": end_frame - 1,
             "CustomName": name,
             "TargetDir": output_dir,
-            "ExportAlpha": False,
-            "IsExportAudio": False,
-            "IsExportVideo": True,
+            "ExportAudio": output_format == "mp4",
+            "ExportVideo": True,
         }
 
-        project.SetRenderSettings(settings)
+        if output_format != "mp4":
+            settings["ExportAlpha"] = False  # H.264 has no alpha and rejects the key
+
+        if timeline.GetItemListInTrack("subtitle", 1):
+            settings["ExportSubtitle"] = True
+            settings["SubtitleFormat"] = "BurnIn"
+
+        if not project.SetRenderSettings(settings):
+            print("  FAIL:  %s (Resolve rejected the render settings)" % name)
+            continue
         job_id = project.AddRenderJob()
         if job_id:
             queued.append((name, job_id, frame_count))
@@ -229,7 +254,7 @@ def resolve_export(
 
     # Render
     print("\nRendering %d clips..." % len(queued))
-    project.StartRendering()
+    project.StartRendering([job_id for _, job_id, _ in queued])
 
     while project.IsRenderingInProgress():
         time.sleep(1)
@@ -255,35 +280,78 @@ def resolve_export(
     return results
 
 
+def compress_mp4(ffmpeg, source, output):
+    """Shrink Resolve's high-bitrate MP4 for long-term storage."""
+    subprocess.run([
+        ffmpeg, "-y", "-v", "error", "-i", str(source),
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output),
+    ], check=True)
+
+
+def export_and_convert(render_args, output_dir, output_format, convert, extension):
+    """Render to a temporary directory, then convert each file into output_dir."""
+    temp_dir = tempfile.mkdtemp(prefix="clipforge_")
+    results = resolve_export(output_dir=temp_dir, output_format=output_format, **render_args)
+    ffmpeg = load_config().get("ffmpeg_path", "ffmpeg")
+    os.makedirs(output_dir, exist_ok=True)
+    failed = not results
+    for result in results:
+        output = Path(output_dir, "%s.%s" % (result["name"], extension))
+        if result["status"] != "Complete" or not result["size_kb"]:
+            failed = True
+            continue
+        try:
+            convert(ffmpeg, Path(result["path"]), output)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print("  FAIL %s: %s" % (output.name, error))
+            failed = True
+            continue
+        print("  saved: %s (%.0fKB)" % (output, output.stat().st_size / 1024))
+    if failed:
+        sys.exit("ERROR: Export incomplete; renders kept in %s" % temp_dir)
+    shutil.rmtree(temp_dir)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Export individual clips from DaVinci Resolve"
     )
     parser.add_argument("manifest", nargs="?", help="Path to cut_manifest.json (for clip names)")
     parser.add_argument("--output", "-o", required=True, help="Output directory")
-    parser.add_argument("--width", type=int, default=640, help="Output width (default: 640)")
+    parser.add_argument("--width", type=int, help="Output width (default: 640 webp, 1280 avif/master)")
     parser.add_argument("--height", type=int, default=None, help="Output height (default: auto from aspect ratio)")
     parser.add_argument("--auto-name", action="store_true", help="Auto-name clips from subtitle track")
     parser.add_argument("--name", nargs="*", help="Export only specific clip name(s)")
     parser.add_argument(
-        "--format", choices=["webp", "master"], default="webp",
-        help="webp (default) or a DNxHR master for encode_avif.py",
+        "--format", choices=["avif", "webp", "master"], default="avif",
+        help="avif (default), webp, or keep the DNxHR master",
     )
+    parser.add_argument("--mp4-dir", help="Also save MP4s with audio to this directory")
+    parser.add_argument("--as", dest="single_name", help="Export the whole timeline as one file with this name")
     args = parser.parse_args()
 
-    if not args.manifest and not args.auto_name:
-        print("Provide a manifest for clip names, or use --auto-name to detect from subtitles")
+    if not args.manifest and not args.auto_name and not args.single_name:
+        print("Provide a manifest, --auto-name (from subtitles) or --as <name>")
         sys.exit(1)
 
-    resolve_export(
-        output_dir=args.output,
+    render_args = dict(
         manifest_path=args.manifest,
         auto_name=args.auto_name,
         width=args.width,
         height=args.height,
         clip_filter=set(args.name) if args.name else None,
-        output_format=args.format,
+        single_name=args.single_name,
     )
+    if args.format == "avif":
+        export_and_convert(render_args, args.output, "master", publish, "avif")
+    else:
+        resolve_export(output_dir=args.output, output_format=args.format, **render_args)
+
+    if args.mp4_dir:
+        mp4_args = dict(render_args, width=None, height=None)
+        export_and_convert(mp4_args, args.mp4_dir, "mp4", compress_mp4, "mp4")
 
 
 if __name__ == "__main__":

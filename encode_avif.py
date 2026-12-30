@@ -1,4 +1,7 @@
-"""Encode Resolve masters to animated AVIF and compare the results.
+"""Encode Resolve masters to animated AVIF, the published format.
+
+resolve_export.py calls publish() for normal exports. Run this file directly to
+compare quality settings.
 
 Takes the masters written by `resolve_export.py --format master` (subtitles
 already burned in), encodes them with SVT-AV1 at one or more CRF values, and
@@ -28,6 +31,10 @@ from config_loader import load_config
 
 MASTER_EXTENSIONS = (".mov", ".mxf", ".mkv", ".mp4")
 EVEN_SCALE = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+DISCORD_MAX_FRAMES = 2000  # reported, not documented; later frames are dropped
+DEFAULT_CRF = 28
+DEFAULT_PRESET = 4
+DEFAULT_FPS = "25"  # 40 ms per frame; Discord played 24 and 60 fps slightly fast
 
 
 def run(cmd, **kwargs):
@@ -38,6 +45,19 @@ def run(cmd, **kwargs):
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip()[-2000:])
     return result
+
+
+def warn_if_too_long(ffmpeg, path):
+    frames = count_frames(ffmpeg, path)
+    if frames > DISCORD_MAX_FRAMES:
+        print("  WARNING %s: %d frames; Discord cuts off after %d"
+              % (path.name, frames, DISCORD_MAX_FRAMES))
+
+
+def publish(ffmpeg, master, output):
+    """Encode one master with the standard settings."""
+    encode_avif(ffmpeg, master, output, DEFAULT_CRF, DEFAULT_PRESET, DEFAULT_FPS)
+    warn_if_too_long(ffmpeg, output)
 
 
 def find_masters(inputs):
@@ -54,20 +74,45 @@ def find_masters(inputs):
     return masters
 
 
-def encode_avif(ffmpeg, master, output, crf, preset):
+def video_filter(fps):
+    return ("fps=%s," % fps if fps else "") + EVEN_SCALE
+
+
+def encode_avif(ffmpeg, master, output, crf, preset, fps=None):
     run([
         ffmpeg, "-y", "-v", "error", "-i", str(master), "-an",
-        "-vf", EVEN_SCALE,
+        "-vf", video_filter(fps),
         "-c:v", "libsvtav1", "-preset", str(preset), "-crf", str(crf),
         "-pix_fmt", "yuv420p10le", "-loop", "0", str(output),
     ])
 
 
-def get_frame_rate(ffmpeg, path):
+def ffprobe_path(ffmpeg):
     ffmpeg_path = Path(ffmpeg)
-    ffprobe = str(ffmpeg_path.with_name(ffmpeg_path.name.replace("ffmpeg", "ffprobe")))
+    return str(ffmpeg_path.with_name(ffmpeg_path.name.replace("ffmpeg", "ffprobe")))
+
+
+def get_animation_stream(ffmpeg, path):
+    """Index of an AVIF's animation; a still of the first frame precedes it."""
     result = run([
-        ffprobe, "-v", "error", "-select_streams", "v:0",
+        ffprobe_path(ffmpeg), "-v", "error", "-select_streams", "v",
+        "-show_entries", "stream=index", "-of", "csv=p=0", str(path),
+    ])
+    return int(result.stdout.split()[-1])
+
+
+def count_frames(ffmpeg, path):
+    result = run([
+        ffprobe_path(ffmpeg), "-v", "error",
+        "-select_streams", str(get_animation_stream(ffmpeg, path)),
+        "-show_entries", "stream=nb_frames", "-of", "csv=p=0", str(path),
+    ])
+    return int(result.stdout.strip().rstrip(","))
+
+
+def get_frame_rate(ffmpeg, path):
+    result = run([
+        ffprobe_path(ffmpeg), "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=r_frame_rate",
         "-of", "default=noprint_wrappers=1:nokey=1", str(path),
     ])
@@ -98,12 +143,13 @@ def encode_webp(ffmpeg, img2webp, master, output, quality):
         shutil.move(os.path.join(tmp, "out.webp"), str(output))
 
 
-def measure_ssim(ffmpeg, master, encoded):
+def measure_ssim(ffmpeg, master, encoded, fps=None):
     """SSIM of an encode against its master, or None if FFmpeg can't decode it."""
+    stream = get_animation_stream(ffmpeg, encoded)
     graph = (
-        "[0:v]settb=AVTB,setpts=PTS-STARTPTS,format=yuv420p[a];"
+        "[0:%d]settb=AVTB,setpts=PTS-STARTPTS,format=yuv420p[a];"
         "[1:v]%s,settb=AVTB,setpts=PTS-STARTPTS,format=yuv420p[b];"
-        "[a][b]ssim" % EVEN_SCALE
+        "[a][b]ssim" % (stream, video_filter(fps))
     )
     try:
         result = run([
@@ -149,8 +195,9 @@ def main():
     parser = argparse.ArgumentParser(description="Encode masters to animated AVIF and compare")
     parser.add_argument("inputs", nargs="+", help="Master files or directories")
     parser.add_argument("--output", "-o", required=True, help="Output directory")
-    parser.add_argument("--crf", type=int, nargs="+", default=[30], help="CRF value(s) (default: 30)")
-    parser.add_argument("--preset", type=int, default=4, help="SVT-AV1 preset (default: 4)")
+    parser.add_argument("--crf", type=int, nargs="+", default=[DEFAULT_CRF], help="CRF value(s) (default: 28)")
+    parser.add_argument("--preset", type=int, default=DEFAULT_PRESET, help="SVT-AV1 preset (default: 4)")
+    parser.add_argument("--fps", default=DEFAULT_FPS, help="AVIF frame rate (default: 25, whole-ms frames for Discord)")
     parser.add_argument("--webp", action="store_true", help="Also encode WebP with img2webp")
     parser.add_argument("--webp-quality", type=int, default=75, help="img2webp quality (default: 75)")
     parser.add_argument("--current", help="Directory of current WebPs to compare against")
@@ -197,8 +244,9 @@ def main():
                     encode_webp(ffmpeg, img2webp, master, path, args.webp_quality)
                     ssim = None  # FFmpeg cannot decode animated WebP
                 else:
-                    encode_avif(ffmpeg, master, path, crf, args.preset)
-                    ssim = measure_ssim(ffmpeg, master, path)
+                    encode_avif(ffmpeg, master, path, crf, args.preset, args.fps)
+                    ssim = measure_ssim(ffmpeg, master, path, args.fps)
+                    warn_if_too_long(ffmpeg, path)
             except RuntimeError as error:
                 print("  FAIL %s: %s" % (label, error))
                 failed += 1

@@ -1,6 +1,6 @@
 ---
 name: clip-forge
-description: Extract video clips from movies/shows into animated WebPs with burned-in subtitles via DaVinci Resolve
+description: Extract video clips from movies/shows into animated AVIFs with burned-in subtitles via DaVinci Resolve
 user-invocable: true
 argument-hint: "[project-name]"
 allowed-tools:
@@ -23,7 +23,7 @@ allowed-tools:
 
 # Clip Forge
 
-Extract video clips from movies or TV shows, import into DaVinci Resolve for subtitle styling, and export as animated WebPs.
+Extract video clips from movies or TV shows, import into DaVinci Resolve for subtitle styling, and export as animated AVIFs.
 
 ## Arguments
 
@@ -42,7 +42,7 @@ Load config from `c:\Dev\clip-forge\config.json`:
 ```
 Keep note → parse clips → find media → search subtitles → build manifest
   → cut clips → convert to MP4 → import to Resolve → manual editing
-  → export WebPs via Resolve API
+  → export AVIF + MP4 via Resolve API
 ```
 
 ## Phase 0: Project Setup
@@ -267,16 +267,18 @@ When the user reviews clips in Resolve and requests adjustments (wrong action, e
 - **Extending in one direction only:** Just shift `start` or `end` in the manifest; `padding` handles the buffer on both sides automatically.
 - **Dropped clips:** If the user removes a clip from scope mid-session, drop it from the recut manifest entirely.
 
-## Phase 5: Export WebPs
+## Phase 5: Export AVIF and MP4
 
-Before running the export script, confirm these two Deliver settings are set (both are non-default):
-- **Export Subtitle** → checked, format: **Burn into video**
-- **Playback** → **Infinite Loops** checked
+Animated AVIF (720p, 25 fps) is the published format. One command renders from Resolve, encodes the AVIF and saves an MP4 with audio. Subtitles are burned in automatically.
 
 Write and run the export script via PowerShell:
 ```powershell
-& $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" "c:\Dev\clip-forge\projects\<name>\cut_manifest.json" --output "<output_dir>" --width 640
+& $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" "c:\Dev\clip-forge\projects\<name>\cut_manifest.json" --output "<pictures_dir>" --mp4-dir "<videos_dir>"
 ```
+
+For a one-off with no manifest, replace the manifest path with `--as "<clip name>"`.
+
+Heed the frame-count warning (Discord limit, see CLAUDE.md). WebP is only for when the user asks: add `--format webp`, after checking **Playback -> Infinite Loops** on the Deliver page.
 
 **Naming strategy:** After any revisions (recuts appended, clips reordered), the manifest's positional order no longer matches the timeline. Use clip filenames from the media pool instead — they're always correct. First inspect the timeline to get the true clip order:
 
@@ -302,32 +304,16 @@ Then build a name list from filenames (strip `.mp4`) and pass it to a custom exp
 
 If the user removed clips in Resolve (fewer timeline clips than manifest entries), use `--auto-name` instead of a manifest to detect names from the subtitle track — but only if the subtitle track accurately reflects every clip.
 
-The output directory is typically:
-- Movies: `C:\Users\smars\OneDrive\Pictures\Movies & TV\<Title>\`
-- TV shows: `C:\Users\smars\OneDrive\Pictures\Movies & TV\<Show Name>\<Season>\` (e.g. `One Piece (Netflix)\S2\`)
+Output directories follow "Output Folders" in CLAUDE.md:
+- `<pictures_dir>`: `C:\Users\smars\OneDrive\Pictures\<group>\<show>\<season>\`
+- `<videos_dir>`: `C:\Users\smars\Videos\<group>\<show>\<season>\`
 
 ### Decision Gate
 
 Report file names and sizes. Ask the user to review. Offer to re-export individual clips:
 ```powershell
-& $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" --auto-name --output "<dir>" --name "<clip_name>"
+& $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" --auto-name --output "<pictures_dir>" --name "<clip_name>"
 ```
-
-## Phase 5b: AVIF Trial (optional)
-
-WebP stays the published format until AVIF has been checked in Discord and the target browsers.
-
-1. Export masters with the same Deliver settings (subtitles burned into video), to their own directory:
-   ```powershell
-   & $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" "c:\Dev\clip-forge\projects\<name>\cut_manifest.json" --output "c:\Dev\clip-forge\projects\<name>\masters" --format master
-   ```
-   The naming strategy from Phase 5 applies here too. Open one master and confirm the subtitles are there.
-
-2. Encode and compare:
-   ```bash
-   python encode_avif.py projects/<name>/masters -o projects/<name>/avif --crf 28 30 35 --current "<webp_output_dir>"
-   ```
-   Add `--webp` for an `img2webp` q75 encode from the same master. Open `avif/compare.html` to judge quality by eye.
 
 ## Key Files
 
@@ -337,8 +323,8 @@ WebP stays the published format until AVIF has been checked in Discord and the t
 | `batch_cut.py` | FFmpeg stream-copy cuts from manifest |
 | `batch_convert.py` | Re-encode to MP4 with crop/stereo downmix |
 | `resolve_import.py` | Create Resolve project + timeline (Python 3.8) |
-| `resolve_export.py` | Export individual WebPs or DNxHR masters via Resolve API (Python 3.8) |
-| `encode_avif.py` | Encode masters to animated AVIF (and WebP) and compare |
+| `resolve_export.py` | Export AVIF, MP4 or WebP per clip via Resolve API (Python 3.8) |
+| `encode_avif.py` | AVIF encode settings; compare quality options |
 | `subtitle_search.py` | SRT parsing, fuzzy subtitle search |
 | `detect_crop.py` | Letterbox crop detection |
 | `media_scanner.py` | Media directory scanner, fuzzy file finder |
