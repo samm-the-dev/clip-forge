@@ -211,6 +211,10 @@ def resolve_export(
     # Queue render jobs
     os.makedirs(output_dir, exist_ok=True)
     queued = []
+    # Requested clips that never reach the render queue still count as failures
+    not_queued = sorted((clip_filter or set()) - set(name_groups))
+    for name in not_queued:
+        print("  FAIL:  %s (no clip with that name)" % name)
 
     for name, group_clips in name_groups.items():
         if clip_filter and name not in clip_filter:
@@ -240,6 +244,7 @@ def resolve_export(
 
         if not project.SetRenderSettings(settings):
             print("  FAIL:  %s (Resolve rejected the render settings)" % name)
+            not_queued.append(name)
             continue
         job_id = project.AddRenderJob()
         if job_id:
@@ -247,10 +252,12 @@ def resolve_export(
             print("  queued: %s (%d frames)" % (name, frame_count))
         else:
             print("  FAIL:  %s (could not add render job)" % name)
+            not_queued.append(name)
 
+    failures = [{"name": n, "path": None, "size_kb": 0, "status": "Not queued"} for n in not_queued]
     if not queued:
         print("\nNo clips to render.")
-        return []
+        return failures
 
     # Render
     print("\nRendering %d clips..." % len(queued))
@@ -277,7 +284,11 @@ def resolve_export(
 
     total_kb = sum(r["size_kb"] for r in results)
     print("\nDone: %d clips, %.1fMB total" % (len(results), total_kb / 1024))
-    return results
+    return results + failures
+
+
+def succeeded(result):
+    return result["status"] == "Complete" and result["size_kb"] > 0
 
 
 def compress_mp4(ffmpeg, source, output):
@@ -291,7 +302,10 @@ def compress_mp4(ffmpeg, source, output):
 
 
 def export_and_convert(render_args, output_dir, output_format, convert, extension):
-    """Render to a temporary directory, then convert each file into output_dir."""
+    """Render to a temporary directory, then convert each file into output_dir.
+
+    Returns False if any clip failed, so later export passes can still run.
+    """
     temp_dir = tempfile.mkdtemp(prefix="clipforge_")
     results = resolve_export(output_dir=temp_dir, output_format=output_format, **render_args)
     ffmpeg = load_config().get("ffmpeg_path", "ffmpeg")
@@ -299,7 +313,7 @@ def export_and_convert(render_args, output_dir, output_format, convert, extensio
     failed = not results
     for result in results:
         output = Path(output_dir, "%s.%s" % (result["name"], extension))
-        if result["status"] != "Complete" or not result["size_kb"]:
+        if not succeeded(result):
             failed = True
             continue
         try:
@@ -309,9 +323,11 @@ def export_and_convert(render_args, output_dir, output_format, convert, extensio
             failed = True
             continue
         print("  saved: %s (%.0fKB)" % (output, output.stat().st_size / 1024))
-    if failed:
-        sys.exit("ERROR: Export incomplete; renders kept in %s" % temp_dir)
-    shutil.rmtree(temp_dir)
+    if failed and os.listdir(temp_dir):
+        print("Export incomplete; renders kept in %s" % temp_dir)
+    else:
+        shutil.rmtree(temp_dir)
+    return not failed
 
 
 def main():
@@ -345,13 +361,17 @@ def main():
         single_name=args.single_name,
     )
     if args.format == "avif":
-        export_and_convert(render_args, args.output, "master", publish, "avif")
+        ok = export_and_convert(render_args, args.output, "master", publish, "avif")
     else:
-        resolve_export(output_dir=args.output, output_format=args.format, **render_args)
+        results = resolve_export(output_dir=args.output, output_format=args.format, **render_args)
+        ok = bool(results) and all(succeeded(r) for r in results)
 
     if args.mp4_dir:
         mp4_args = dict(render_args, width=None, height=None)
-        export_and_convert(mp4_args, args.mp4_dir, "mp4", compress_mp4, "mp4")
+        ok = export_and_convert(mp4_args, args.mp4_dir, "mp4", compress_mp4, "mp4") and ok
+
+    if not ok:
+        sys.exit("ERROR: Export incomplete; see the FAIL lines above")
 
 
 if __name__ == "__main__":

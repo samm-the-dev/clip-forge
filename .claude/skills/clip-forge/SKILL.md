@@ -300,7 +300,7 @@ for i, clip in enumerate(clips, 1):
 "
 ```
 
-Then build a name list from filenames (strip `.mp4`) and pass it to a custom export run, or re-export using `--auto-name` with the subtitle track if subtitles are correct. If the subtitle track is unreliable, do a fresh export using the filename-derived name list.
+Then write those filenames (without `.mp4`), in timeline order, to `export_manifest.json` in the project folder as `[{"name": "..."}, ...]`, and pass it to `resolve_export.py` in place of the cut manifest.
 
 If the user removed clips in Resolve (fewer timeline clips than manifest entries), use `--auto-name` instead of a manifest to detect names from the subtitle track — but only if the subtitle track accurately reflects every clip.
 
@@ -310,9 +310,9 @@ Output directories follow "Output Folders" in CLAUDE.md:
 
 ### Decision Gate
 
-Report file names and sizes. Ask the user to review. Offer to re-export individual clips:
+Report file names and sizes. Ask the user to review. Offer to re-export individual clips, using the same names source as the first export (manifest, or `--auto-name` if that is what you used):
 ```powershell
-& $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" --auto-name --output "<pictures_dir>" --name "<clip_name>"
+& $uv run --python 3.8 -- python "c:\Dev\clip-forge\resolve_export.py" "<manifest used for the export>" --output "<pictures_dir>" --mp4-dir "<videos_dir>" --name "<clip_name>"
 ```
 
 ## Key Files

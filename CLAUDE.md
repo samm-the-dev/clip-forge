@@ -1,6 +1,6 @@
 # Clip Forge
 
-Video clip extraction pipeline: Keep notes → ffmpeg cuts → DaVinci Resolve → animated AVIFs (published format) and MP4s. WebP and GIF are optional downstream copies.
+Video clip extraction pipeline: Keep notes → ffmpeg cuts → DaVinci Resolve → animated AVIFs (published format) and MP4s. WebP is optional (`--format webp`); GIF copies are not made in this repo (the bio repo converts for the website).
 
 Use `/clip-forge <project-name>` to run the full guided pipeline.
 
