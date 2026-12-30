@@ -196,6 +196,10 @@ def resolve_export(
         print("ERROR: Could not set the render format")
         sys.exit(1)
 
+    if not project.SetCurrentRenderMode(1):  # 1 = Single clip
+        print("ERROR: Could not set the render mode to Single clip")
+        sys.exit(1)
+
     # Clear existing render jobs
     for job in project.GetRenderJobList():
         project.DeleteRenderJob(job["JobId"])
@@ -318,7 +322,7 @@ def export_and_convert(render_args, output_dir, output_format, convert, extensio
             continue
         try:
             convert(ffmpeg, Path(result["path"]), output)
-        except (RuntimeError, subprocess.CalledProcessError) as error:
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
             print("  FAIL %s: %s" % (output.name, error))
             failed = True
             continue

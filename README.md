@@ -15,7 +15,7 @@ A Python CLI tool for automating video-to-AVIF clip creation with DaVinci Resolv
 ### Requirements
 
 - Python 3.10+
-- FFmpeg (on PATH or configured in `config.json`)
+- FFmpeg built with `libsvtav1` (on PATH or configured in `config.json`)
 - DaVinci Resolve (running when creating projects)
 - `pysrt` library: `pip install pysrt`
 - `obsws-python` library (for capture sessions): `pip install obsws-python`
