@@ -305,8 +305,8 @@ Then write those filenames (without `.mp4`), in timeline order, to `export_manif
 If the user removed clips in Resolve (fewer timeline clips than manifest entries), use `--auto-name` instead of a manifest to detect names from the subtitle track — but only if the subtitle track accurately reflects every clip.
 
 Output directories follow "Output Folders" in CLAUDE.md:
-- `<pictures_dir>`: `C:\Users\smars\OneDrive\Pictures\<group>\<show>\<season>\`
-- `<videos_dir>`: `C:\Users\smars\Videos\<group>\<show>\<season>\`
+- `<pictures_dir>`: `C:\Users\smars\OneDrive\Pictures\<group>\<show>\<season>` (no trailing backslash: PowerShell would swallow the next argument)
+- `<videos_dir>`: `C:\Users\smars\Videos\<group>\<show>\<season>`
 
 ### Decision Gate
 

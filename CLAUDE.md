@@ -15,7 +15,7 @@ Use `/clip-forge <project-name>` to run the full guided pipeline.
 ## Discord Animation Limits
 
 - **Keep animations at 2,000 frames or fewer.** Discord appears to drop everything after that, so the clip cuts off early (a 2,853-frame, 60 fps AVIF did). That is 80s at the standard 25 fps. The figure comes from third-party reports, not Discord docs.
-- **Check every output** before sharing: `encode_avif.py` warns above the limit; lower `--fps` or trim the clip. Then play it through once in Discord.
+- **Check every output** before sharing: `encode_avif.py` warns above the limit; trim or split the clip and keep 25 fps. Then play it through once in Discord.
 - **AVIF standard is 720p** (1280 wide, the default export). The files are also hosted on the user's personal site, where the full quality is wanted.
 - **Encode AVIF at 25 fps** (the `encode_avif.py` default). At 24 and 60 fps, Discord played clips slightly fast; 25 fps played correctly. Likely cause (inferred): Discord rounds frame durations to whole milliseconds, and 25 fps is exactly 40 ms.
 
