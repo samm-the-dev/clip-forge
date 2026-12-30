@@ -1,21 +1,21 @@
 # Clip Forge
 
-A Python CLI tool for automating video-to-WebP clip creation with DaVinci Resolve.
+A Python CLI tool for automating video-to-AVIF clip creation with DaVinci Resolve.
 
 ## Workflow
 
 1. **Search** — Point at your media library, describe the moment you're looking for
 2. **Find** — Subtitles are extracted and searched to locate the timestamp
 3. **Cut** — FFmpeg rough-cuts the segment with configurable padding
-4. **Project** — A DaVinci Resolve project is created with the clip on the timeline, subtitle text on a subtitle track, and WebP render settings preconfigured
-5. **Refine** — Open Resolve, fine-tune the cut, style subtitles, and export
+4. **Project** — A DaVinci Resolve project is created with the clip on the timeline, subtitle text on a subtitle track, ready for export
+5. **Refine** — Open Resolve, fine-tune the cut, style subtitles, and export an animated AVIF (plus an MP4 with audio) with `resolve_export.py`
 
 ## Setup
 
 ### Requirements
 
 - Python 3.10+
-- FFmpeg (on PATH or configured in `config.json`)
+- FFmpeg built with `libsvtav1` (on PATH or configured in `config.json`)
 - DaVinci Resolve (running when creating projects)
 - `pysrt` library: `pip install pysrt`
 - `obsws-python` library (for capture sessions): `pip install obsws-python`
